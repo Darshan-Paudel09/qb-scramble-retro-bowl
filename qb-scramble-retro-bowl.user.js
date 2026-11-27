@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
-// @namespace    https://github.com/darshanpaudel/qb-scramble-retro-bowl
+// @namespace    https://github.com/legend017hd/qb-scramble-retro-bowl
 // @version      1.0.0
 // @description  WASD/Arrow QB pocket movement, passing behind the line of scrimmage, speed scaling, distance-based scramble stamina, and smooth ~0.25s stride animation.
 // @author       Darshan Paudel / Lehigh University
