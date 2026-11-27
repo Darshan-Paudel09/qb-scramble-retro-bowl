@@ -3,9 +3,10 @@
 **Author:** Darshan Paudel / Lehigh University. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.0.0).
 
 ## Files
-- `qb-scramble-retro-bowl.user.js` is the Tampermonkey userscript: the metadata header plus the exact contents of `game.js`.
-  Rebuild it after editing `game.js` (header + `game.js`). An install guard (`window.__qbScrambleInstalled`) stops
-  it from installing twice when both the userscript and the `game.js` tag are active.
+- `qb-scramble-retro-bowl.user.js` is the Tampermonkey userscript for `https://retrobowl.org/*`. It's build-agnostic: every hook
+  is discovered at runtime (see **Runtime discovery** below), because the site's build uses different obfuscated names and
+  object ids from the local copy. It no longer mirrors `game.js`.
+- `game.js` is the earlier local-testing version, with names hard-coded for the local build only.
 - `index.html` loads the real game from a CDN mirror (`<base href>` points at jsDelivr), so
   `html5game/RetroBowl.js` is the GameMaker HTML5 build, not a local file. (The pasted page
   repeats itself several times, so the game script tag appears more than once.)
@@ -152,6 +153,33 @@ Movement, the 10% scramble boost, distance-based fatigue and the line-of-scrimma
 - An unclosed `<script>` swallows part of the repeated page ("Unexpected token '<'").
 3. Behind the line, aiming and throwing are untouched, so you can pass while moving.
 
-Userscript timing: the mod must run after the game script loads but before `window.onload` (`GameMaker_Init`),
-because the game reads the object table at init. The header has no `@run-at`, so the default `document-idle`
-applies. If the hooks miss init, add `@run-at document-end`.
+## Runtime discovery (userscript)
+The obfuscated names and object ids differ between builds. For example, the local build has the controller at object 99,
+while the retrobowl.org build has it at 98, with `x_scrim` named `_Vg1` in one and `_We1` in the other. So the userscript
+looks everything up at runtime, with every step wrapped in `try/catch`:
+
+| What | How it's found |
+|---|---|
+| Game canvas | `canvas#canvas` (or any canvas). Frames without one exit silently |
+| Field names | The global readable-name table (the object with string keys `x_scrim` and `my_accel`). Names used: `holder, state, master_ball, position, qb_rushing, jdir, jforce, hspeed, vspeed, my_accel, stamina, anim, sprite_index, image_index, image_xscale, x_scrim, drivedir` |
+| GML globals | `window.global`. The ball id is `global[master_ball]` |
+| `obj_player` entry | The object table array element that has a value of `"obj_player"` |
+| Physics event | The entry's function whose code references `.jforce`, `.hspeed` and `0.94` |
+| Draw event | The entry's function that calls `draw(self, self.sprite_index, self.image_index, …)`. The pattern allows any whitespace, because some builds split the arguments across lines |
+| Instance lookup and controller id | From the physics code: `lookup(self, other, <id>).x_scrim` / `.drivedir` |
+| Make-runner | The global function with 3 parameters that sets `.qb_rushing = true` and `.position = 2` |
+| Run sprite | Learned from the first ball carrier seen in run anim 2. Until then, the pocket keeps the stance sprite |
+
+The QB check compares `ball.holder === player.id` (GML's built-in `id`), so no instance lookup is needed per player.
+
+**Patching after start-up:** at `@run-at document-idle` the game has usually started already, and the runtime has
+copied the event functions from the object table onto its own object definitions. `replaceEverywhere` therefore walks
+everything reachable from `window` (breadth-first, depth 5, bounded) and replaces every reference to the original
+function: the global, the object table entry, and the runtime copy. Tested in headless Edge with the script injected 3s
+after `GameMaker_Init`:
+- retrobowl.org build: patched `_a9`, `_w1._P2.100._k8`, `_RT2._LF4.100._k8` (physics) and the matching draw paths. Controller 98.
+- local build: patched the global and the object table. Controller 99.
+- On both, `__qbScramble.verify()` (search depth 7) found no references to the original functions left.
+
+**Fail-safe:** discovery is retried every 0.5s for 60s. If something is missing, the console says what (`waiting for game: …`,
+then `gave up: …`) and nothing gets patched. A mod error during a tick is caught and logged; the game's own code always runs.

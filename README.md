@@ -1,6 +1,6 @@
 # QB Scramble Retro Bowl
 
-A Tampermonkey userscript that adds keyboard quarterback control to a locally served copy of the game.
+A Tampermonkey userscript that adds keyboard quarterback control to the browser game on **retrobowl.org**.
 
 **Author:** Darshan Paudel / Lehigh University
 
@@ -10,35 +10,28 @@ A Tampermonkey userscript that adds keyboard quarterback control to a locally se
   Crossing the line turns the QB into a runner, and aiming and throwing turn off.
 - **Speed scaling:** movement goes through the game's own player physics, so top speed comes from the QB's speed rating.
   Key-steered scrambles get a ~10% boost over pocket movement.
-- **Distance-based stamina:** the QB tires in proportion to the distance they run, faster with a low stamina rating,
-  and never below the game's own minimum speed.
-- **Smooth stride animation:** the run cycle is reused in the pocket and stepped on a timer. By default its speed
-  scales with the QB's current speed (about 9–16 fps); `ANIMATION.mode = 'time'` gives a fixed ~0.25s per frame.
+- **Distance-based stamina:** the QB tires in proportion to the distance run (`hypot(dx, dy)` per tick), faster with a
+  low stamina rating, and never below the game's own minimum speed.
+- **Stride animation:** the run cycle is reused in the pocket and stepped on a fixed ~0.25s interval.
+  `CONFIG.animation.mode = 'speed'` makes the stride rate follow the QB's speed instead.
 - **No key held, no change:** without a movement key the game runs exactly as normal (dropback, drag-back scramble, touch steering).
+- **Fails safe:** if the site's game bundle changes and something can't be found, the script logs what's missing and leaves the game alone.
 
 ## Files
 | File | Purpose |
 |---|---|
-| `qb-scramble-retro-bowl.user.js` | The userscript (Tampermonkey header + the mod) |
-| `game.js` | The same mod without the header, loaded directly by `index.html` for local testing |
-| `NOTES.md` | Technical notes: hooked game functions, state machine, physics, animation timing |
-| `index.html` | Local page that loads the game, plus `game.js` |
+| `qb-scramble-retro-bowl.user.js` | The userscript for `https://retrobowl.org/*`. It finds every game hook at runtime, so nothing is tied to one build |
+| `game.js` | Earlier local-testing version with hard-coded hooks for one specific build, loaded by `index.html` |
+| `NOTES.md` | Technical notes: state machine, physics, animation timing, and how each hook is found |
+| `index.html` | Local test page (loads the game plus `game.js`) |
 
 ## Install
 1. Install the [Tampermonkey](https://www.tampermonkey.net/) browser extension.
 2. Open the Tampermonkey dashboard, choose **Create a new script**, paste the contents of
-   `qb-scramble-retro-bowl.user.js` and save. Or drag the file into the browser with Tampermonkey enabled.
-3. Serve this folder locally: `python -m http.server 8000`.
-4. Open `http://localhost:8000/`. The console should show `[qb-mod] installed (physics 1, draw 1 object event(s) patched)`.
-
-The script matches `http://localhost/*` and `http://127.0.0.1/*`. It installs only once per page, so loading it
-both as a userscript and through the `game.js` tag in `index.html` is safe. To test the userscript on its own, remove that tag.
-
-### Timing note
-The mod must run after the game script loads but **before** the game initialises on `window.onload`. That's when the
-game reads its object table, which the mod patches. The header has no `@run-at`, so Tampermonkey uses its default
-(`document-idle`), which usually but not always runs in time. If the keys do nothing even though the console shows the
-mod installed, add `// @run-at document-end` to the header.
+   `qb-scramble-retro-bowl.user.js` and save.
+3. Open `https://retrobowl.org/` and press F12 to open the console. You should see:
+   `[qb-scramble] installed: controller 98; patched {physics: [...], draw: [...]}`
+4. Start a match. When your QB has the ball, the console shows `QB has the ball; keyboard control active` (with `CONFIG.debug` on).
 
 ## Controls
 | Input | Action |
@@ -46,13 +39,30 @@ mod installed, add `// @run-at document-end` to the header.
 | WASD / arrow keys | Move the QB during the play (pocket or scramble) |
 | Mouse/touch drag | Aim and throw, as normal |
 
+## Diagnostics
+Console messages all start with `[qb-scramble]`:
+- `waiting for game: …`: still looking for a piece of the game (retried every 0.5s for 60s).
+- `installed …`: hooks are in place. `partial` means some hooks couldn't be patched.
+- `gave up: could not find …`: the bundle changed. The game runs unmodified.
+
+In the console, `__qbScramble` shows the status, where each hook was patched, and how many times each hook has run
+(`__qbScramble.calls`). `__qbScramble.verify()` lists any references to the original game functions that are still
+unpatched (it should return empty lists).
+
 ## Configuration
-These live at the top of the script:
-- `SCRAMBLE_BOOST` (default `1.1`): scramble speed relative to pocket movement.
-- `ANIMATION.mode`: `'speed'` (default), `'time'` or `'distance'`.
-- `ANIMATION.fpsPerSpeed` / `maxFps`: run-cycle speed in speed mode.
-- `ANIMATION.secondsPerFrame` (default `0.25`): step interval in time mode.
+The `CONFIG` object at the top of the script:
+- `scrambleBoost` (default `1.1`): scramble speed relative to pocket movement.
+- `debug` (default `true`): per-play console messages.
+- `animation.mode`: `'time'` (default) or `'speed'`.
+- `animation.secondsPerFrame` (default `0.25`): stride step interval in time mode.
+- `animation.fpsPerSpeed` / `maxFps`: stride rate in speed mode.
+
+## Notes
+- The game runs directly in the page on retrobowl.org, with no iframe. `@all-frames true` is kept as requested; Tampermonkey
+  ignores that key and runs in frames by default anyway. Frames without a game canvas exit silently.
+- `@run-at document-idle` usually runs after the game has started. The script handles this by also patching the
+  game runtime's own copies of the hooked event functions.
 
 ## Credits
-Created by **Darshan Paudel / Lehigh University**. This is a personal, local-use modification that patches the
-game at runtime. It contains none of the game's code or assets.
+Created by **Darshan Paudel / Lehigh University**. This is a personal modification that patches the game at runtime
+in your own browser. It contains none of the game's code or assets.

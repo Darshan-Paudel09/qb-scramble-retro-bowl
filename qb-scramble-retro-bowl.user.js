@@ -2,70 +2,178 @@
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/legend017hd/qb-scramble-retro-bowl
 // @version      1.0.0
-// @description  WASD/Arrow QB pocket movement, passing behind the line of scrimmage, speed scaling, distance-based scramble stamina, and smooth ~0.25s stride animation.
+// @description  Single-site QB movement, behind-the-LOS passing, speed scaling, distance stamina, and ~0.25s stride cadence test script for retrobowl.org.
 // @author       Darshan Paudel / Lehigh University
-// @match        http://localhost/*
-// @match        http://127.0.0.1/*
+// @match        https://retrobowl.org/*
+// @run-at       document-idle
+// @all-frames   true
 // @grant        none
 // ==/UserScript==
 
-// QB Scramble mod by Darshan Paudel / Lehigh University. See NOTES.md for the hooked names.
-// Runs on the page after the game script has loaded and before the game initialises (window.onload).
+// QB Scramble by Darshan Paudel / Lehigh University. See NOTES.md for how each hook is found.
 //
-// Modules (top to bottom): config, input, game state, movement, animation, install.
-// With no movement key held the game runs completely untouched.
+// Build-agnostic: nothing in the game bundle is hard-coded. Field names come from the game's own
+// readable-name table; event functions, the instance lookup, the controller id and the run sprite
+// are discovered at runtime. If anything can't be found, the script logs why and leaves the game alone.
+//
+// Modules (top to bottom): config, logging, discovery, game state, movement, animation, wiring, patching, boot.
 (function () {
   'use strict';
 
-  // Install once, even if loaded both as a userscript and via a <script> tag.
-  if (window.__qbScrambleInstalled) return;
-  window.__qbScrambleInstalled = true;
-
   // ===== config ====================================================================
-  const SCRAMBLE_BOOST = 1.1;    // key-steered scramble speed vs pocket movement (~10%)
-  const ANIMATION = {
-    // 'speed' = fps scales with the QB's current speed (faster QB = faster legs),
-    // 'time' = fixed interval, 'distance' = one frame per N pixels moved
-    mode: 'speed',
-    fpsPerSpeed: 8,              // 'speed' mode: run-cycle fps per px/tick of QB speed
-    maxFps: 20,                  // 'speed' mode: cap so the cycle never gets jittery
-    secondsPerFrame: 0.25,       // run-cycle step interval in 'time' mode (try 0.5 for slower)
-    pixelsPerFrame: 12,          // run-cycle step distance in 'distance' mode
-    minSpeed: 0.1,               // below this (px/tick) the QB counts as stationary: frame holds
-    maxDt: 0.1,                  // clamp dt (s) so a tab switch or hitch can't skip frames
+  const CONFIG = {
+    scrambleBoost: 1.1,          // key-steered scramble speed vs pocket movement (~10%)
+    debug: true,                 // per-play diagnostic logs (set false once it works)
+    discoveryTimeoutMs: 60000,   // keep looking for the game this long, then give up
+    animation: {
+      mode: 'time',              // 'time' = fixed interval, 'speed' = fps scales with QB speed
+      secondsPerFrame: 0.25,     // 'time' mode: one stride step every 0.25 s
+      fpsPerSpeed: 8,            // 'speed' mode: fps per px/tick of QB speed
+      maxFps: 20,                // 'speed' mode cap
+      minSpeed: 0.1,             // below this (px/tick) the QB is stationary: frame holds
+      maxDt: 0.1,                // clamp dt (s) so a tab switch can't skip frames
+    },
   };
 
-  // Obfuscated identifiers from the game build.
-  const G = {
-    ballStep: '_rs1',      // ball step (per frame); used to capture the ball instance
-    playerPhysics: '_C8',  // obj_player event: heading/force -> velocity, native fatigue
-    playerDraw: '_F8',     // obj_player draw event: draws sprite_index at image_index
-    makeRunner: '_it1',    // turn ball-carrier QB into a runner (ball state 5)
-    inst: '_Jm',           // resolve object/instance id -> instance
-  };
-  const F = {
-    holder: '_J71', state: '_qA',                       // ball
-    position: '_4r', qbRushing: '_cx1',                 // player role
-    dir: '_I71', force: '_G71',                         // player steering (jdir, jforce)
-    hspeed: '_Rb', vspeed: '_Sb',                       // player velocity
-    accel: '_Ex1', stamina: '_Fx1', anim: '_wu1',       // my_accel, stamina rating 1-10, anim state
-    sprite: '_Us', frame: '_2t', xscale: '_bn',         // sprite_index, image_index, image_xscale
-    xScrim: '_Vg1', driveDir: '_uW',                    // controller
-  };
-  const CONTROLLER = 99;
-  const STATE_AIMING = 2;
-  const STATE_CARRIED = 5;
+  // GML enum values used by the game's ball/player state machines.
+  const STATE_AIMING = 2;        // ball held by QB, dropback / aiming
+  const STATE_CARRIED = 5;       // ball carried by a runner (QB scramble)
   const POS_QB = 1;
-  const ANIM_RUN = 2;            // run anim (sprite 40 when carrying the ball)
+  const ANIM_RUN = 2;
   const ANIM_STANCE = 11;        // throwing stance: the game zeroes drive force here
-  const SPR_RUN_CARRIER = 40;    // run cycle sprite used for a ball carrier (anim 2)
 
-  // Game physics constants (player velocity update in _C8).
-  const DAMPING = 0.94;          // velocity *= 0.94 each frame -> top speed = accel * force / 0.06
+  // Game physics constants (player velocity update in the obj_player physics event).
+  const DAMPING = 0.94;          // v *= 0.94 per tick -> top speed = accel * force / 0.06
   const VERTICAL = 0.75;         // vertical acceleration factor
-  const ACCEL_FLOOR = 0.060125;  // game stops fatiguing below this accel (low-stamina speed cap)
-  // Game's per-frame fatigue at full speed: accel *= 0.9999 - (11 - stamina) * 5e-5
+  const ACCEL_FLOOR = 0.060125;  // game stops fatiguing below this (low-stamina speed cap)
   const fatiguePerFrame = (stamina) => 1e-4 + (11 - stamina) * 5e-5;
+
+  // Readable names we need from the game's name table.
+  const NAMES = [
+    'holder', 'state', 'master_ball',                  // ball
+    'position', 'qb_rushing',                          // player role
+    'jdir', 'jforce', 'hspeed', 'vspeed',              // steering / velocity
+    'my_accel', 'stamina', 'anim',                     // speed rating -> accel, stamina, anim state
+    'sprite_index', 'image_index', 'image_xscale',     // rendering
+    'x_scrim', 'drivedir',                             // controller
+  ];
+
+  // ===== logging ===================================================================
+  const TAG = '[qb-scramble]';
+  const log = (...a) => console.log(TAG, ...a);
+  const warn = (...a) => console.warn(TAG, ...a);
+  const debug = (...a) => { if (CONFIG.debug) console.debug(TAG, ...a); };
+  const status = { state: 'starting', missing: [], hooks: {} };
+
+  function safely(fn, fallback) {
+    try { return fn(); } catch (e) { warn('error (game left untouched):', e); return fallback; }
+  }
+
+  // ===== discovery =================================================================
+  const globalKeys = () => { try { return Object.keys(window); } catch (e) { return []; } };
+  const read = (obj, key) => { try { return obj[key]; } catch (e) { return undefined; } };
+  const source = (fn) => { try { return Function.prototype.toString.call(fn); } catch (e) { return ''; } };
+  const isPlainData = (v) => v && typeof v === 'object' && !(v instanceof Node) && v !== window;
+
+  function findCanvas() {
+    return document.querySelector('canvas#canvas') || document.querySelector('canvas');
+  }
+
+  // The bundle starts with `var X = { readable_name: "_obf", ... }`.
+  function findNameMap() {
+    for (const key of globalKeys()) {
+      const v = read(window, key);
+      if (isPlainData(v) && typeof v.x_scrim === 'string' && typeof v.my_accel === 'string') return v;
+    }
+    return null;
+  }
+
+  // Object table entry for obj_player: an array element with a value of "obj_player".
+  function findPlayerEntry() {
+    for (const key of globalKeys()) {
+      const table = read(window, key);
+      if (!isPlainData(table)) continue;
+      for (const k in table) {
+        const list = read(table, k);
+        if (!Array.isArray(list) || list.length < 50) continue;
+        for (const obj of list) {
+          if (isPlainData(obj) && Object.values(obj).includes('obj_player')) return obj;
+        }
+      }
+    }
+    return null;
+  }
+
+  function discover() {
+    const found = {};
+    found.canvas = findCanvas();
+    if (!found.canvas) return { missing: ['game canvas'] };
+
+    const map = findNameMap();
+    if (!map) return { missing: ['readable-name table'] };
+    const N = {};
+    const missing = NAMES.filter((n) => typeof map[n] !== 'string');
+    if (missing.length) return { missing: missing.map((n) => `name "${n}"`) };
+    for (const n of NAMES) N[n] = map[n];
+    found.N = N;
+
+    found.gml = read(window, 'global');
+    if (!isPlainData(found.gml)) return { missing: ['GML global object'] };
+
+    const entry = findPlayerEntry();
+    if (!entry) return { missing: ['obj_player object table entry'] };
+    const events = Object.keys(entry).filter((k) => typeof entry[k] === 'function');
+    found.physicsKey = events.find((k) => {
+      const s = source(entry[k]);
+      return s.includes(`.${N.jforce}`) && s.includes('0.94') && s.includes(`.${N.hspeed}`);
+    });
+    // Draw event: calls draw(self, self.sprite_index, self.image_index, ...).
+    // Whitespace-tolerant: some builds split the arguments across lines.
+    const drawCall = new RegExp(`\\w+\\(\\s*\\w+,\\s*\\w+\\.${N.sprite_index},\\s*\\w+\\.${N.image_index},`);
+    found.drawKey = events.find((k) => k !== found.physicsKey && drawCall.test(source(entry[k])));
+    if (!found.physicsKey) return { missing: ['player physics event'] };
+    if (!found.drawKey) return { missing: ['player draw event'] };
+    found.entry = entry;
+
+    // Instance lookup + controller id, e.g. lookup(self, other, 98).x_scrim
+    const phys = source(entry[found.physicsKey]);
+    const m = new RegExp(`(\\w+)\\(\\s*\\w+,\\s*\\w+,\\s*(\\d+)\\s*\\)\\.(?:${N.x_scrim}|${N.drivedir})\\b`).exec(phys);
+    if (!m || typeof read(window, m[1]) !== 'function') return { missing: ['instance lookup / controller id'] };
+    found.lookup = window[m[1]];
+    found.controllerId = Number(m[2]);
+
+    // Make-runner: sets qb_rushing = true and position = 2 on the ball carrier.
+    for (const key of globalKeys()) {
+      if (!/^_\w+$/.test(key)) continue;
+      const fn = read(window, key);
+      if (typeof fn !== 'function' || fn.length !== 3) continue;
+      const s = source(fn);
+      if (s.includes(`.${N.qb_rushing} = true`) && s.includes(`.${N.position} = 2`)) { found.makeRunner = fn; break; }
+    }
+    if (!found.makeRunner) return { missing: ['make-runner function'] };
+
+    if (!phys.includes(String(ACCEL_FLOOR))) warn('physics constants differ from the analysed build; speeds may be off');
+    return { found };
+  }
+
+  // ===== game state ================================================================
+  let H = null;                   // discovered hooks
+  let N = null;                   // resolved field names
+  let runSprite = null;           // learned from any ball carrier in the run anim
+
+  const inst = (self, id) => H.lookup(self, self, id);
+  const ballOf = (self) => {
+    const id = H.gml[N.master_ball];
+    return id > 0 || (id && typeof id === 'object') ? inst(self, id) : null;
+  };
+  const isActive = (ball) => ball && (ball[N.state] === STATE_AIMING || ball[N.state] === STATE_CARRIED);
+  const holds = (ball, player) => ball && ball[N.holder] > 0 && ball[N.holder] === player.id;
+
+  function isPastLine(qb) {
+    const ctl = inst(qb, H.controllerId);
+    const dir = ctl[N.drivedir];
+    return dir === 1 ? qb.x > ctl[N.x_scrim] : dir === -1 ? qb.x < ctl[N.x_scrim] : false;
+  }
 
   // ===== input =====================================================================
   const KEYS = {
@@ -74,9 +182,6 @@
   };
   const held = { up: false, down: false, left: false, right: false };
   const setKey = (down) => (e) => { const k = KEYS[e.code]; if (k) held[k] = down; };
-  window.addEventListener('keydown', setKey(true), true);
-  window.addEventListener('keyup', setKey(false), true);
-  window.addEventListener('blur', () => { for (const k in held) held[k] = false; });
 
   // GML direction in degrees (0 = right, 90 = up), or null when no key is held.
   function inputDirection() {
@@ -85,33 +190,12 @@
     return dx || dy ? Math.atan2(-dy, dx) * 180 / Math.PI : null;
   }
 
-  // ===== game state ================================================================
-  const inst = (self, id) => window[G.inst](self, self, id);
-  let ball = null; // captured from the ball step each frame
-
-  const isActivePlay = () => ball && (ball[F.state] === STATE_AIMING || ball[F.state] === STATE_CARRIED);
-  const isScramble = () => ball[F.state] === STATE_CARRIED;
-
-  function isControlledQB(player) {
-    // Cheap filter first: only the QB (or the QB turned runner) can qualify.
-    if (player[F.position] !== POS_QB && !player[F.qbRushing]) return false;
-    // GML truthiness: "noone" is -4, so only positive ids are a real holder.
-    if (!isActivePlay() || !(ball[F.holder] > 0)) return false;
-    return inst(ball, ball[F.holder]) === player;
-  }
-
-  function isPastLine(qb) {
-    const ctl = inst(qb, CONTROLLER);
-    const dir = ctl[F.driveDir];
-    return dir === 1 ? qb.x > ctl[F.xScrim] : dir === -1 ? qb.x < ctl[F.xScrim] : false;
-  }
-
   // ===== movement ==================================================================
-  // Own velocity, used only in the throwing stance where the game zeroes drive force.
   const manual = { vx: 0, vy: 0 };
   const resetManual = () => { manual.vx = 0; manual.vy = 0; };
 
-  // Same model as the game's player physics: v += dir * accel (vertical 75%), v *= 0.94.
+  // Same model as the game's physics: v += dir * accel (vertical 75%), v *= 0.94.
+  // Returns the distance moved this tick, hypot(dx, dy).
   function moveManually(qb, dir, accel) {
     const rad = dir * Math.PI / 180;
     manual.vx = (manual.vx + Math.cos(rad) * accel) * DAMPING;
@@ -121,189 +205,238 @@
     return Math.hypot(manual.vx, manual.vy);
   }
 
-  // Distance-based fatigue: accel decays in proportion to distance covered relative to
-  // current top speed (which includes the scramble boost), matching the game's per-frame
-  // rate at full speed. Never drops below the game's floor.
+  // Distance-based stamina: accel decays with distance relative to current top speed
+  // (incl. boost), matching the game's per-tick rate at full speed; never below the floor.
   function fatigue(accel, distance, stamina, boost) {
     if (accel <= ACCEL_FLOOR) return accel;
-    const topSpeed = accel * boost / (1 - DAMPING);
-    const effort = Math.min(distance / topSpeed, 1);
+    const effort = Math.min(distance / (accel * boost / (1 - DAMPING)), 1);
     return Math.max(ACCEL_FLOOR, accel * (1 - fatiguePerFrame(stamina || 5) * effort));
   }
 
   // ===== animation (render only) ===================================================
-  // One run-cycle clock for the ball-carrying QB, stepped on a fixed interval with an
-  // accumulator, so the drawn frame never depends on render rate or state changes.
-  //  - Pocket (anim 11, throwing stance, which throwing and the drag-back tuck need): the
-  //    draw swaps in the run sprite + this frame while the mod is moving the QB.
-  //  - Scramble (anim 2, QB is a runner): the game's run sprite is kept and only its frame
-  //    comes from this clock, replacing the game's per-tick image_speed stepping.
-  // The game's own sprite_index/image_index are never changed; the swap lasts one draw call.
+  // Fixed-interval stride clock. Pocket (stance anim): draw swaps in the run sprite + this
+  // frame. Scramble (run anim): game's run sprite, frame from this clock. Restored after draw.
   const runCycle = {
-    qb: null,
-    frame: 0,        // integer frame index; the draw call wraps it by the sprite's frame count
-    timer: 0,        // accumulated fraction of a frame step
-    lastTime: 0,     // ms timestamp of the previous tick (0 = clock paused)
-    facing: 0,       // -1 / 1 from horizontal movement, used for the pocket sprite swap
-
-    // Called once per game tick for the QB with their current speed (px/tick).
+    qb: null, frame: 0, timer: 0, lastTime: 0, facing: 0,
     tick(qb, speed, vx, now) {
-      const dt = this.lastTime ? Math.min((now - this.lastTime) / 1000, ANIMATION.maxDt) : 0;
+      const A = CONFIG.animation;
+      const dt = this.lastTime ? Math.min((now - this.lastTime) / 1000, A.maxDt) : 0;
       this.lastTime = now;
       this.qb = qb;
       if (Math.abs(vx) > 0.05) this.facing = Math.sign(vx);
-      if (speed < ANIMATION.minSpeed) return;    // stationary: hold the current frame
-      if (ANIMATION.mode === 'speed') {
-        this.timer += dt * Math.min(speed * ANIMATION.fpsPerSpeed, ANIMATION.maxFps);
-      } else if (ANIMATION.mode === 'distance') {
-        this.timer += speed / ANIMATION.pixelsPerFrame;
-      } else {
-        this.timer += dt / ANIMATION.secondsPerFrame;
-      }
+      if (speed < A.minSpeed) return;                       // stationary: hold frame
+      this.timer += A.mode === 'speed'
+        ? dt * Math.min(speed * A.fpsPerSpeed, A.maxFps)
+        : dt / A.secondsPerFrame;
       while (this.timer >= 1) { this.timer -= 1; this.frame += 1; }
     },
-    // Stop drawing the run cycle but keep frame/timer, so resuming continues seamlessly.
-    pause() { this.qb = null; this.lastTime = 0; },
-    // Play over: start the next play from frame 0.
+    pause() { this.qb = null; this.lastTime = 0; },          // keep frame: resume without a jump
     reset() { this.pause(); this.frame = 0; this.timer = 0; this.facing = 0; },
   };
 
   function drawPlayer(self, original, args, thisArg) {
-    const anim = self[F.anim];
-    if (runCycle.qb !== self || (anim !== ANIM_STANCE && anim !== ANIM_RUN)) {
-      return original.apply(thisArg, args);
-    }
-    const saved = { sprite: self[F.sprite], frame: self[F.frame], xscale: self[F.xscale] };
+    const anim = self[N.anim];
+    const swap = runCycle.qb === self && (anim === ANIM_RUN || (anim === ANIM_STANCE && runSprite !== null));
+    if (!swap) return original.apply(thisArg, args);
+    const saved = [self[N.sprite_index], self[N.image_index], self[N.image_xscale]];
     try {
-      self[F.frame] = runCycle.frame;
+      self[N.image_index] = runCycle.frame;
       if (anim === ANIM_STANCE) {
-        self[F.sprite] = SPR_RUN_CARRIER;
-        if (runCycle.facing) self[F.xscale] = Math.abs(saved.xscale || 1) * runCycle.facing;
+        self[N.sprite_index] = runSprite;
+        if (runCycle.facing) self[N.image_xscale] = Math.abs(saved[2] || 1) * runCycle.facing;
       }
       return original.apply(thisArg, args);
     } finally {
-      self[F.sprite] = saved.sprite;
-      self[F.frame] = saved.frame;
-      self[F.xscale] = saved.xscale;
+      [self[N.sprite_index], self[N.image_index], self[N.image_xscale]] = saved;
     }
   }
 
-  // ===== per-frame wiring ==========================================================
-  // Runs mod code without ever letting a mod error break the game frame.
-  function safely(fn) {
-    try { return fn(); } catch (e) { console.warn('[qb-mod]', e); return undefined; }
+  // ===== per-tick wiring ===========================================================
+  let lastLoggedPlay = null;
+
+  function learnRunSprite(self, ball) {
+    if (runSprite === null && self[N.anim] === ANIM_RUN && holds(ball, self)) {
+      runSprite = self[N.sprite_index];
+      debug('learned run-cycle sprite', runSprite);
+    }
   }
 
-  // No movement key: the game's movement, steering and fatigue run untouched. Only the
-  // render clock follows a scrambling QB, so the run cycle stays smooth with touch steering too.
-  function passThrough(self, original, args, thisArg) {
+  // No key: the game's movement, steering and fatigue run untouched; only the render clock
+  // follows a scrambling QB.
+  function passThrough(self, ball, original, args, thisArg) {
     resetManual();
     const result = original.apply(thisArg, args);
     safely(() => {
-      if (isScramble() && self[F.anim] === ANIM_RUN) {
-        runCycle.tick(self, Math.hypot(self[F.hspeed], self[F.vspeed]), self[F.hspeed], performance.now());
+      if (ball[N.state] === STATE_CARRIED && self[N.anim] === ANIM_RUN) {
+        runCycle.tick(self, Math.hypot(self[N.hspeed], self[N.vspeed]), self[N.hspeed], performance.now());
       } else {
-        runCycle.pause();                       // pocket with no keys: native stance sprite
+        runCycle.pause();
       }
     });
     return result;
   }
 
-  // Movement key held: steer through the game's physics (manual move in the stance),
-  // apply the scramble boost, distance-based fatigue and the line-of-scrimmage rule.
-  function keyControl(self, dir, original, args, thisArg) {
-    const boost = isScramble() ? SCRAMBLE_BOOST : 1;
-    const accel = self[F.accel];
-    safely(() => { self[F.dir] = dir; self[F.force] = boost; });
+  // Key held: steer through the game's physics (manual move in the stance), scramble boost,
+  // distance-based stamina, line-of-scrimmage rule.
+  function keyControl(self, ball, dir, original, args, thisArg) {
+    const boost = ball[N.state] === STATE_CARRIED ? CONFIG.scrambleBoost : 1;
+    const accel = self[N.my_accel];
+    safely(() => { self[N.jdir] = dir; self[N.jforce] = boost; });
 
     const result = original.apply(thisArg, args);
 
     safely(() => {
       const now = performance.now();
       let distance = 0;
-      if (self[F.force] > 0) {
-        // Game physics moved the QB with our heading (running anims).
+      if (self[N.jforce] > 0) {
         resetManual();
-        distance = Math.hypot(self[F.hspeed], self[F.vspeed]);
-        runCycle.tick(self, distance, self[F.hspeed], now);
-      } else if (self[F.anim] === ANIM_STANCE) {
-        // Throwing stance: move with the same physics ourselves and show the run cycle.
+        distance = Math.hypot(self[N.hspeed], self[N.vspeed]);
+        runCycle.tick(self, distance, self[N.hspeed], now);
+      } else if (self[N.anim] === ANIM_STANCE) {
         distance = moveManually(self, dir, accel);
         runCycle.tick(self, distance, manual.vx, now);
       } else {
-        // Any other anim where the game holds the player still (tackle, throw, ...): respect it.
-        resetManual();
+        resetManual();                                       // tackle/throw anim: respect the game
         runCycle.pause();
       }
-      // Replace whatever the game drained this frame with the distance-based drain.
-      self[F.accel] = fatigue(accel, distance, self[F.stamina], boost);
+      self[N.my_accel] = fatigue(accel, distance, self[N.stamina], boost);
 
-      // Moved past the line while still able to throw: become a runner (no more aiming/throwing).
-      // The run-cycle clock keeps going, so the stance->run switch has no frame jump.
-      if (ball[F.state] === STATE_AIMING && isPastLine(self)) {
-        window[G.makeRunner](ball, ball, true);
+      if (ball[N.state] === STATE_AIMING && isPastLine(self)) {
+        H.makeRunner(ball, ball, true);
+        debug('QB crossed the line of scrimmage: now a runner, throwing disabled');
       }
     });
     return result;
   }
 
   function onPlayerPhysics(self, original, args, thisArg) {
-    const isQB = safely(() => isControlledQB(self));
-    if (!isQB) {
-      // This player was the animated QB but no longer is (threw, handed off, play over).
-      if (runCycle.qb === self) safely(() => (isActivePlay() ? runCycle.pause() : runCycle.reset()));
-      return original.apply(thisArg, args);
+    // Cheap filter: anyone not running and not the QB goes straight through.
+    const role = self[N.position];
+    const maybeQB = role === POS_QB || self[N.qb_rushing];
+    if (!maybeQB && self[N.anim] !== ANIM_RUN) return original.apply(thisArg, args);
+
+    const ball = safely(() => ballOf(self), null);
+    if (!maybeQB) {
+      const r = original.apply(thisArg, args);
+      safely(() => learnRunSprite(self, ball));
+      return r;
     }
+
+    const controlled = safely(() => isActive(ball) && holds(ball, self), false);
+    if (!controlled) {
+      if (runCycle.qb === self) safely(() => (isActive(ball) ? runCycle.pause() : runCycle.reset()));
+      const r = original.apply(thisArg, args);
+      safely(() => learnRunSprite(self, ball));
+      return r;
+    }
+    if (lastLoggedPlay !== ball) { lastLoggedPlay = ball; debug('QB has the ball; keyboard control active'); }
+
     const dir = inputDirection();
-    return dir === null
-      ? passThrough(self, original, args, thisArg)
-      : keyControl(self, dir, original, args, thisArg);
+    const r = dir === null
+      ? passThrough(self, ball, original, args, thisArg)
+      : keyControl(self, ball, dir, original, args, thisArg);
+    safely(() => learnRunSprite(self, ball));
+    return r;
   }
 
-  // ===== install ===================================================================
-  // The game's object table (var _W, built at load) holds event functions by reference,
-  // so swapping the global alone is not enough; replace matching entries in the table too.
-  function replaceInObjectTable(original, replacement) {
-    let count = 0;
-    const table = window._W;
-    for (const key in table) {
-      const list = table[key];
-      if (!Array.isArray(list)) continue;
-      for (const obj of list) {
-        if (!obj || typeof obj !== 'object') continue;
-        for (const prop in obj) {
-          if (obj[prop] === original) { obj[prop] = replacement; count++; }
-        }
+  // ===== patching ==================================================================
+  // Walk window globals and everything reachable from them (breadth-first, bounded) and
+  // call onMatch(container, key, path) for every property holding `target`.
+  function forEachReference(target, maxDepth, onMatch) {
+    const visited = new WeakSet();
+    const queue = [];
+    for (const key of globalKeys()) {
+      const v = read(window, key);
+      if (v === target) onMatch(window, key, key);
+      else if (isPlainData(v)) queue.push([v, 0, key]);
+    }
+    const budget = 600000;
+    for (let i = 0; i < queue.length && i < budget; i++) {
+      const [obj, depth, path] = queue[i];
+      if (visited.has(obj)) continue;
+      visited.add(obj);
+      let keys;
+      try { keys = Array.isArray(obj) ? obj.keys() : Object.keys(obj); } catch (e) { continue; }
+      for (const k of keys) {
+        const v = read(obj, k);
+        if (v === target) onMatch(obj, k, `${path}.${k}`);
+        else if (depth < maxDepth && isPlainData(v) && !ArrayBuffer.isView(v)) queue.push([v, depth + 1, `${path}.${k}`]);
       }
     }
-    return count;
   }
 
-  // Wrap a game event function both globally and in the object table.
-  function patchEvent(name, handler) {
-    const original = window[name];
-    const wrapper = function (self) { return handler(self, original, arguments, this); };
-    window[name] = wrapper;
-    return replaceInObjectTable(original, wrapper);
+  // Replace every reference to `original`: window globals, the object table entry, and the
+  // runtime's object definitions (which copied the event functions at game start).
+  function replaceEverywhere(original, wrapper) {
+    const paths = [];
+    forEachReference(original, 5, (obj, k, path) => {
+      try { obj[k] = wrapper; paths.push(path); } catch (e) { /* read-only */ }
+    });
+    return paths;
   }
 
-  for (const key in G) {
-    if (typeof window[G[key]] !== 'function') {
-      console.warn(`[qb-mod] ${G[key]} not found; mod not installed`);
-      return;
+  const originals = {};
+  function patchEvent(name, key, handler) {
+    const original = H.entry[key];
+    originals[name] = original;
+    let calls = 0;
+    const wrapper = function (self) {
+      if (calls++ === 0) debug(`${name} hook running`);
+      return handler(self, original, arguments, this);
+    };
+    status.calls = status.calls || {};
+    Object.defineProperty(status.calls, name, { get: () => calls, enumerable: true });
+    return replaceEverywhere(original, wrapper);
+  }
+
+  // Console check: __qbScramble.verify() -> any references to the unpatched events left?
+  status.verify = () => {
+    const left = {};
+    for (const name in originals) {
+      left[name] = [];
+      forEachReference(originals[name], 7, (o, k, path) => left[name].push(path));
     }
+    return left;
+  };
+
+  // ===== boot ======================================================================
+  function install(found) {
+    H = found;
+    N = found.N;
+    window.addEventListener('keydown', setKey(true), true);
+    window.addEventListener('keyup', setKey(false), true);
+    window.addEventListener('blur', () => { for (const k in held) held[k] = false; });
+
+    status.hooks.physics = patchEvent('physics', found.physicsKey, onPlayerPhysics);
+    status.hooks.draw = patchEvent('draw', found.drawKey, drawPlayer);
+    status.controllerId = found.controllerId;
+    status.state = status.hooks.physics.length && status.hooks.draw.length ? 'installed' : 'partial';
+    log(`${status.state}: controller ${found.controllerId}; patched`, status.hooks);
+    if (status.state !== 'installed') warn('some hooks could not be patched; QB control may not work');
   }
 
-  const originalBallStep = window[G.ballStep];
-  window[G.ballStep] = function (self) {
-    ball = self;
-    // Play over (even if the QB instance is gone): next play's run cycle starts at frame 0.
-    if (runCycle.qb && !isActivePlay()) runCycle.reset();
-    return originalBallStep.apply(this, arguments);
-  };
-  const physics = patchEvent(G.playerPhysics, onPlayerPhysics);
-  const draw = patchEvent(G.playerDraw, drawPlayer);
+  function boot() {
+    if (window.__qbScramble) return;               // once per frame/page
+    window.__qbScramble = status;                  // inspect in the console: __qbScramble
+    const started = Date.now();
+    let lastMissing = '';
 
-  if (!physics || !draw) console.warn(`[qb-mod] object table patch incomplete (physics ${physics}, draw ${draw})`);
-  console.log(`[qb-mod] installed (physics ${physics}, draw ${draw} object event(s) patched)`);
+    (function attempt() {
+      const result = safely(discover, { missing: ['discovery error'] });
+      if (result.found) { safely(() => install(result.found)); return; }
+
+      const missing = result.missing.join(', ');
+      status.missing = result.missing;
+      // No canvas: not a game frame (ads, embeds). Stay silent there.
+      if (missing !== 'game canvas' && missing !== lastMissing) { log('waiting for game:', missing); lastMissing = missing; }
+      if (Date.now() - started < CONFIG.discoveryTimeoutMs) { setTimeout(attempt, 500); return; }
+
+      status.state = 'unsupported';
+      if (missing !== 'game canvas') {
+        warn(`gave up: could not find ${missing}. The site's bundle may have changed; the game runs unmodified.`);
+      }
+    })();
+  }
+
+  boot();
 })();
