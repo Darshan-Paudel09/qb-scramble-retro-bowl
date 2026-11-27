@@ -2,7 +2,7 @@
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/legend017hd/qb-scramble-retro-bowl
 // @version      1.0.0
-// @description  Single-site QB movement, behind-the-LOS passing, speed scaling, distance stamina, and ~0.25s stride cadence test script for retrobowl.org.
+// @description  Single-site QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation test script for retrobowl.org.
 // @author       Darshan Paudel / Lehigh University
 // @match        https://retrobowl.org/*
 // @run-at       document-idle
@@ -26,7 +26,7 @@
     debug: true,                 // per-play diagnostic logs (set false once it works)
     discoveryTimeoutMs: 60000,   // keep looking for the game this long, then give up
     animation: {
-      mode: 'time',              // 'time' = fixed interval, 'speed' = fps scales with QB speed
+      mode: 'speed',             // 'speed' = fps scales with QB speed, 'time' = fixed interval
       secondsPerFrame: 0.25,     // 'time' mode: one stride step every 0.25 s
       fpsPerSpeed: 8,            // 'speed' mode: fps per px/tick of QB speed
       maxFps: 20,                // 'speed' mode cap

@@ -12,8 +12,8 @@ A Tampermonkey userscript that adds keyboard quarterback control to the browser 
   Key-steered scrambles get a ~10% boost over pocket movement.
 - **Distance-based stamina:** the QB tires in proportion to the distance run (`hypot(dx, dy)` per tick), faster with a
   low stamina rating, and never below the game's own minimum speed.
-- **Stride animation:** the run cycle is reused in the pocket and stepped on a fixed ~0.25s interval.
-  `CONFIG.animation.mode = 'speed'` makes the stride rate follow the QB's speed instead.
+- **Stride animation:** the run cycle is reused in the pocket, and its speed follows the QB's current speed (about 9–16 fps).
+  `CONFIG.animation.mode = 'time'` gives a fixed ~0.25s step instead.
 - **No key held, no change:** without a movement key the game runs exactly as normal (dropback, drag-back scramble, touch steering).
 - **Fails safe:** if the site's game bundle changes and something can't be found, the script logs what's missing and leaves the game alone.
 
@@ -53,7 +53,7 @@ unpatched (it should return empty lists).
 The `CONFIG` object at the top of the script:
 - `scrambleBoost` (default `1.1`): scramble speed relative to pocket movement.
 - `debug` (default `true`): per-play console messages.
-- `animation.mode`: `'time'` (default) or `'speed'`.
+- `animation.mode`: `'speed'` (default) or `'time'`.
 - `animation.secondsPerFrame` (default `0.25`): stride step interval in time mode.
 - `animation.fpsPerSpeed` / `maxFps`: stride rate in speed mode.
 
