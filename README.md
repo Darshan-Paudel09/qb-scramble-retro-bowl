@@ -2,7 +2,7 @@
 
 A Tampermonkey userscript that adds keyboard quarterback control to the browser game on **retrobowl.org**.
 
-**Author:** Darshan Paudel / Lehigh University
+**Author:** Darshan Paudel
 
 ## Features
 - **Pocket movement:** WASD or the arrow keys move the QB at any point during an active play.
@@ -64,5 +64,5 @@ The `CONFIG` object at the top of the script:
   game runtime's own copies of the hooked event functions.
 
 ## Credits
-Created by **Darshan Paudel / Lehigh University**. This is a personal modification that patches the game at runtime
+Created by **Darshan Paudel**. This is a personal modification that patches the game at runtime
 in your own browser. It contains none of the game's code or assets.

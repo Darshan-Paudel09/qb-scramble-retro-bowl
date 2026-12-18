@@ -1,6 +1,6 @@
 # QB control mod: technical notes
 
-**Author:** Darshan Paudel / Lehigh University. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.0.0).
+**Author:** Darshan Paudel. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.0.0).
 
 ## Files
 - `qb-scramble-retro-bowl.user.js` is the Tampermonkey userscript for `https://retrobowl.org/*`. It's build-agnostic: every hook

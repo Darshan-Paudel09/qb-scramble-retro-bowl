@@ -1,16 +1,16 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
-// @namespace    https://github.com/legend017hd/qb-scramble-retro-bowl
+// @namespace    https://github.com/Darshan-Paudel09/qb-scramble-retro-bowl
 // @version      1.0.0
 // @description  Single-site QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation test script for retrobowl.org.
-// @author       Darshan Paudel / Lehigh University
+// @author       Darshan Paudel
 // @match        https://retrobowl.org/*
 // @run-at       document-idle
 // @all-frames   true
 // @grant        none
 // ==/UserScript==
 
-// QB Scramble by Darshan Paudel / Lehigh University. See NOTES.md for how each hook is found.
+// QB Scramble by Darshan Paudel. See NOTES.md for how each hook is found.
 //
 // Build-agnostic: nothing in the game bundle is hard-coded. Field names come from the game's own
 // readable-name table; event functions, the instance lookup, the controller id and the run sprite

@@ -1,4 +1,4 @@
-// QB Scramble mod by Darshan Paudel / Lehigh University. See NOTES.md for the hooked names.
+// QB Scramble mod by Darshan Paudel. See NOTES.md for the hooked names.
 // Runs on the page after the game script has loaded and before the game initialises (window.onload).
 //
 // Modules (top to bottom): config, input, game state, movement, animation, install.
