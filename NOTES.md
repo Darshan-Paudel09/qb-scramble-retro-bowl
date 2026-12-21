@@ -1,6 +1,6 @@
 # QB control mod: technical notes
 
-**Author:** Darshan Paudel. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.0.0).
+**Author:** Darshan Paudel. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.0.1).
 
 ## Files
 - `qb-scramble-retro-bowl.user.js` is the Tampermonkey userscript for `https://retrobowl.org/*`. It's build-agnostic: every hook
@@ -171,6 +171,10 @@ looks everything up at runtime, with every step wrapped in `try/catch`:
 | Run sprite | Learned from the first ball carrier seen in run anim 2. Until then, the pocket keeps the stance sprite |
 
 The QB check compares `ball.holder === player.id` (GML's built-in `id`), so no instance lookup is needed per player.
+
+**Ads:** without an adblocker, ad iframes show up as numeric keys on `window` (`window[0]`, ...), and reading almost any
+property of a cross-origin one throws a `SecurityError`. `isPlainData` therefore rejects every window object. Before v1.0.1
+this aborted discovery on each retry, so the mod only worked with an adblocker.
 
 **Patching after start-up:** at `@run-at document-idle` the game has usually started already, and the runtime has
 copied the event functions from the object table onto its own object definitions. `replaceEverywhere` therefore walks

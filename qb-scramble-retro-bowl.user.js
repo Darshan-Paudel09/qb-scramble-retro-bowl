@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/Darshan-Paudel09/qb-scramble-retro-bowl
-// @version      1.0.0
+// @version      1.0.1
 // @description  Single-site QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation test script for retrobowl.org.
 // @author       Darshan Paudel
 // @match        https://retrobowl.org/*
@@ -73,7 +73,10 @@
   const globalKeys = () => { try { return Object.keys(window); } catch (e) { return []; } };
   const read = (obj, key) => { try { return obj[key]; } catch (e) { return undefined; } };
   const source = (fn) => { try { return Function.prototype.toString.call(fn); } catch (e) { return ''; } };
-  const isPlainData = (v) => v && typeof v === 'object' && !(v instanceof Node) && v !== window;
+  // Ad iframes appear as window[0], window[1], ... and reading a cross-origin one throws, so skip
+  // every window. `.window` is one of the few properties readable cross-origin.
+  const isWindow = (v) => read(v, 'window') === v;
+  const isPlainData = (v) => v && typeof v === 'object' && !(v instanceof Node) && !isWindow(v);
 
   function findCanvas() {
     return document.querySelector('canvas#canvas') || document.querySelector('canvas');
@@ -83,7 +86,7 @@
   function findNameMap() {
     for (const key of globalKeys()) {
       const v = read(window, key);
-      if (isPlainData(v) && typeof v.x_scrim === 'string' && typeof v.my_accel === 'string') return v;
+      if (isPlainData(v) && typeof read(v, 'x_scrim') === 'string' && typeof read(v, 'my_accel') === 'string') return v;
     }
     return null;
   }
@@ -97,7 +100,7 @@
         const list = read(table, k);
         if (!Array.isArray(list) || list.length < 50) continue;
         for (const obj of list) {
-          if (isPlainData(obj) && Object.values(obj).includes('obj_player')) return obj;
+          if (isPlainData(obj) && Object.keys(obj).some((p) => read(obj, p) === 'obj_player')) return obj;
         }
       }
     }
