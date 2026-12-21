@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/Darshan-Paudel09/qb-scramble-retro-bowl
-// @version      1.1.0
+// @version      1.1.1
 // @description  QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation for Retro Bowl on the web.
 // @author       Darshan Paudel
 // @match        https://retrobowl.org/*
@@ -248,6 +248,9 @@
     return dir === 1 ? qb.x > ctl[N.x_scrim] : dir === -1 ? qb.x < ctl[N.x_scrim] : false;
   }
 
+  // Past the line the QB is an ordinary runner: the game steers him and its own keys work.
+  const isRunner = (qb, ball) => ball[N.state] === STATE_CARRIED && isPastLine(qb);
+
   // ===== input =====================================================================
   const KEYS = {
     KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
@@ -256,12 +259,28 @@
   const held = { up: false, down: false, left: false, right: false };
   const setKey = (down) => (e) => { const k = KEYS[e.code]; if (k) held[k] = down; };
 
+  // The aiming drag is often still held when the QB crosses the line. The game would read its release
+  // as a swipe, and since the camera moves with the QB, as a forward one: a dive. Ignore that drag
+  // until shortly after its release; a new press counts as usual.
+  const pointer = {
+    down: false, stale: false, releasedAt: 0,
+    press() { this.down = true; this.stale = false; },
+    release() { this.down = false; this.releasedAt = performance.now(); },
+    ignoreDrag() { if (this.down) this.stale = true; },
+    isStale() {
+      if (this.stale && !this.down && performance.now() - this.releasedAt > 150) this.stale = false;
+      return this.stale;
+    },
+  };
+
   // GML direction in degrees (0 = right, 90 = up), or null when no key is held.
   function inputDirection() {
     const dx = (held.right ? 1 : 0) - (held.left ? 1 : 0);
     const dy = (held.down ? 1 : 0) - (held.up ? 1 : 0);
     return dx || dy ? Math.atan2(-dy, dx) * 180 / Math.PI : null;
   }
+
+  const holdingForward = (qb) => (inst(qb, H.controllerId)[N.drivedir] === 1 ? held.right && !held.left : held.left && !held.right);
 
   // ===== movement ==================================================================
   const manual = { vx: 0, vy: 0 };
@@ -334,8 +353,8 @@
     }
   }
 
-  // No key: the game's movement, steering and fatigue run untouched; only the render clock
-  // follows a scrambling QB.
+  // No key, or a runner past the line: the game's movement, steering and fatigue run untouched;
+  // only the render clock follows a scrambling QB.
   function passThrough(self, ball, original, args, thisArg) {
     resetManual();
     const result = original.apply(thisArg, args);
@@ -376,6 +395,7 @@
 
       if (ball[N.state] === STATE_AIMING && isPastLine(self)) {
         H.makeRunner(ball, ball, true);
+        pointer.ignoreDrag();
         debug('QB crossed the line of scrimmage: now a runner, throwing disabled');
       }
     });
@@ -404,7 +424,10 @@
     }
     if (lastLoggedPlay !== ball) { lastLoggedPlay = ball; debug('QB has the ball; keyboard control active'); }
 
-    const dir = inputDirection();
+    const runner = safely(() => isRunner(self, ball), false);
+    // Holding forward keeps the scramble boost. The game sets the force again every tick.
+    if (runner && self[N.jforce] > 0 && holdingForward(self)) self[N.jforce] = Math.max(self[N.jforce], CONFIG.scrambleBoost);
+    const dir = runner ? null : inputDirection();
     const r = dir === null
       ? passThrough(self, ball, original, args, thisArg)
       : keyControl(self, ball, dir, original, args, thisArg);
@@ -414,13 +437,19 @@
 
   // The game has its own keys for the ball carrier: W/S sidestep, A/D stutter-step or dive.
   // They'd fire on the same key presses that steer the QB, so skip them while a key steers a
-  // scrambling QB. Every other ball carrier keeps them.
+  // scrambling QB behind the line. Past it, and for every other ball carrier, they work as usual.
   function onNativeKeys(self, original, args, thisArg) {
-    const steering = safely(() => self[N.qb_rushing] && inputDirection() !== null && holds(ballOf(self), self), false);
-    if (!steering) return original.apply(thisArg, args);
-    H.gml[N.flickVelX] = 0;                                  // drop swipes too, or they'd fire on key release
-    H.gml[N.flickVelY] = 0;
-    return undefined;
+    const steering = safely(() => {
+      if (!self[N.qb_rushing] || inputDirection() === null) return false;
+      const ball = ballOf(self);
+      return holds(ball, self) && !isRunner(self, ball);
+    }, false);
+    if (steering) pointer.ignoreDrag();
+    if (steering || (self[N.qb_rushing] && pointer.isStale())) {
+      H.gml[N.flickVelX] = 0;                                // drop swipes; new key presses are read by the original
+      H.gml[N.flickVelY] = 0;
+    }
+    return steering ? undefined : original.apply(thisArg, args);
   }
 
   // ===== patching ==================================================================
@@ -488,6 +517,8 @@
     N = found.N;
     window.addEventListener('keydown', setKey(true), true);
     window.addEventListener('keyup', setKey(false), true);
+    window.addEventListener('pointerdown', () => pointer.press(), true);
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => pointer.release(), true);
     window.addEventListener('blur', () => { for (const k in held) held[k] = false; });
 
     status.hooks.physics = patchFunction('physics', found.physics, onPlayerPhysics);
