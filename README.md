@@ -19,6 +19,7 @@ If a site moves its game to a new address, add a matching `@match` line at the t
 
 ## Features
 - **Pocket movement:** WASD or the arrow keys move the QB at any point during an active play.
+- **Dropbacks:** the game drops the QB back by itself until you press a movement key. After that he stays where you put him.
 - **Passing behind the line:** you can aim and throw while moving, as long as the QB is behind the line of scrimmage.
   Crossing the line turns the QB into a runner, and aiming and throwing turn off.
 - **Normal runner past the line:** the QB runs upfield by himself with the game's own controls, like a running back.

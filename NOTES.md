@@ -197,6 +197,11 @@ a forward swipe and made the QB dive. `pointer` marks that drag as stale and `on
 3-parameter global that sets ball state 5 and `position = 2`, and the mod wraps it to set its own marker on the QB.
 The site's own mod menu (opened with `/`) wraps other functions, so both work together.
 
+**Dropback route:** from under center the QB follows a path (`my_route`), and the game steers him to its next point every
+step until he reaches the end. Released keys therefore used to send him back to the route. Steering him in state 2 now
+sets `my_route` to `-4` (no route), so he stays where he was moved to. He then moves in the throwing stance, so crossing
+the line hands the manual velocity over to `hspeed`/`vspeed`; otherwise he would restart from a standstill.
+
 **Native keys:** while a key steers a scrambling QB behind the line, `onNativeKeys` skips `s_check_human_control` and
 clears `flickVelX/Y`. v1.1.0 did this past the line too, which left the runner without his sidestep. In obfuscated builds the function is
 found as the 2-parameter global that checks key 87 and sets `flickVelX`.

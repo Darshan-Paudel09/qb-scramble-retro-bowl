@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/Darshan-Paudel09/qb-scramble-retro-bowl
-// @version      1.1.2
+// @version      1.1.3
 // @description  QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation for Retro Bowl on the web.
 // @author       Darshan Paudel
 // @match        https://retrobowl.org/*
@@ -68,8 +68,10 @@
     'x_scrim', 'drivedir',                             // controller
   ];
 
-  // Used only to hold back the game's own keyboard moves (see onNativeKeys); fine if absent.
-  const OPTIONAL_NAMES = ['flickVelX', 'flickVelY'];
+  // Fine if absent: flicks hold back the game's own keyboard moves (see onNativeKeys), my_route is
+  // the dropback path (see cancelDropback).
+  const OPTIONAL_NAMES = ['flickVelX', 'flickVelY', 'my_route'];
+  const NO_ROUTE = -4;           // the game's own "no route" value (GML noone)
 
   // Marks a QB who became a runner. Older builds (rbmod.tech) lack it, so the mod keeps its own.
   const RUSHING = 'qb_rushing';
@@ -376,12 +378,19 @@
     return result;
   }
 
+  // From under center the game runs the QB along a dropback route, and would pull him back onto it
+  // as soon as the keys are released. Steering him cancels the route, as in shotgun, which has none.
+  // Waits for the run sprite: without a route he goes straight to the stance, where drawing needs it.
+  function cancelDropback(self, ball) {
+    if (N.my_route && ball[N.state] === STATE_AIMING && runSprite !== null) self[N.my_route] = NO_ROUTE;
+  }
+
   // Key held: steer through the game's physics (manual move in the stance), scramble boost,
   // distance-based stamina, line-of-scrimmage rule.
   function keyControl(self, ball, dir, original, args, thisArg) {
     const boost = ball[N.state] === STATE_CARRIED ? CONFIG.scrambleBoost : 1;
     const accel = self[N.my_accel];
-    safely(() => { self[N.jdir] = dir; self[N.jforce] = boost; });
+    safely(() => { cancelDropback(self, ball); self[N.jdir] = dir; self[N.jforce] = boost; });
 
     const result = original.apply(thisArg, args);
 
@@ -403,6 +412,9 @@
 
       if (ball[N.state] === STATE_AIMING && isPastLine(self)) {
         H.makeRunner(ball, ball, true);
+        self[N.hspeed] += manual.vx;                         // keep the momentum of a manual move
+        self[N.vspeed] += manual.vy;
+        resetManual();
         pointer.ignoreDrag();
         debug('QB crossed the line of scrimmage: now a runner, throwing disabled');
       }
