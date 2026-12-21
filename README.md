@@ -10,6 +10,7 @@ A Tampermonkey userscript that adds keyboard quarterback control to Retro Bowl i
 | [retrobowl26.com](https://retrobowl26.com/) | `freegamesunblocked76.github.io` |
 | [retrobowl.me](https://retrobowl.me/) (Server 1, 2, 3 and College) | `play.retrobowl.me`, `g.w3technic.com` |
 | [retrobowl.org](https://retrobowl.org/) | same site |
+| [rbmod.tech](https://rbmod.tech/) | same site, under `/game/` |
 
 Not supported: retrobowl.me's "Scratch" option (a different game) and "Server 4" (its page was offline when checked).
 If a site moves its game to a new address, add a matching `@match` line at the top of the script.

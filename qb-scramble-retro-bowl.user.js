@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/Darshan-Paudel09/qb-scramble-retro-bowl
-// @version      1.1.1
+// @version      1.1.2
 // @description  QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation for Retro Bowl on the web.
 // @author       Darshan Paudel
 // @match        https://retrobowl.org/*
@@ -10,6 +10,7 @@
 // @match        https://*.retrobowl.me/g/*
 // @match        https://g.w3technic.com/games/*
 // @match        https://freegamesunblocked76.github.io/retro-bowl/*
+// @match        https://rbmod.tech/game/*
 // @run-at       document-idle
 // @all-frames   true
 // @grant        none
@@ -18,7 +19,7 @@
 // QB Scramble by Darshan Paudel. See NOTES.md for how each hook is found.
 //
 // Works on two kinds of game build:
-//  - obfuscated (retrobowl.org, retrobowl26.com): field names come from the game's readable-name table.
+//  - obfuscated (retrobowl.org, retrobowl26.com, rbmod.tech): field names come from the game's readable-name table.
 //  - readable (Poki, retrobowlfree.io, retrobowl.me): fields are the real names with a "gml" prefix.
 // Event functions, the instance lookup, the controller id and the run sprite are discovered at runtime.
 // If anything can't be found, the script logs why and leaves the game alone.
@@ -60,7 +61,7 @@
   // Readable names we need from the game's name table.
   const NAMES = [
     'holder', 'state', 'master_ball',                  // ball
-    'position', 'qb_rushing',                          // player role
+    'position',                                        // player role
     'jdir', 'jforce', 'hspeed', 'vspeed',              // steering / velocity
     'my_accel', 'stamina', 'anim',                     // speed rating -> accel, stamina, anim state
     'sprite_index', 'image_index', 'image_xscale',     // rendering
@@ -69,6 +70,10 @@
 
   // Used only to hold back the game's own keyboard moves (see onNativeKeys); fine if absent.
   const OPTIONAL_NAMES = ['flickVelX', 'flickVelY'];
+
+  // Marks a QB who became a runner. Older builds (rbmod.tech) lack it, so the mod keeps its own.
+  const RUSHING = 'qb_rushing';
+  const OWN_RUSHING = '__qbScrambleRushing';
 
   // ===== logging ===================================================================
   const TAG = '[qb-scramble]';
@@ -138,7 +143,7 @@
 
   function discoverReadable(found) {
     const N = {};
-    for (const n of [...NAMES, ...OPTIONAL_NAMES]) N[n] = BUILT_IN.has(n) ? n : `gml${n}`;
+    for (const n of [...NAMES, RUSHING, ...OPTIONAL_NAMES]) N[n] = BUILT_IN.has(n) ? n : `gml${n}`;
     found.N = N;
     found.gml = read(window, 'global');
     if (!isPlainData(found.gml)) return { missing: ['GML global object'] };
@@ -181,6 +186,8 @@
     const missing = NAMES.filter((n) => typeof map[n] !== 'string');
     if (missing.length) return { missing: missing.map((n) => `name "${n}"`) };
     for (const n of [...NAMES, ...OPTIONAL_NAMES]) N[n] = map[n];
+    N[RUSHING] = map[RUSHING] || OWN_RUSHING;
+    found.ownRushing = !map[RUSHING];
     found.N = N;
 
     found.gml = read(window, 'global');
@@ -207,14 +214,15 @@
     if (!controller) return { missing: ['instance lookup / controller id'] };
     Object.assign(found, controller);
 
-    // Make-runner: sets qb_rushing = true and position = 2 on the ball carrier.
+    // Make-runner: sets qb_rushing = true (or, without that name, ball state 5) and position = 2 on the carrier.
+    const runnerMark = found.ownRushing ? `.${N.state} = ${STATE_CARRIED};` : `.${N[RUSHING]} = true`;
     // Native keys (optional): turns a W key press (87) into a flick, i.e. juke or dive.
     for (const key of globalKeys()) {
       if (!/^_\w+$/.test(key)) continue;
       const fn = read(window, key);
       if (typeof fn !== 'function' || (fn.length !== 2 && fn.length !== 3)) continue;
       const s = source(fn);
-      if (!found.makeRunner && fn.length === 3 && s.includes(`.${N.qb_rushing} = true`) && s.includes(`.${N.position} = 2`)) found.makeRunner = fn;
+      if (!found.makeRunner && fn.length === 3 && s.includes(runnerMark) && s.includes(`.${N.position} = 2`)) found.makeRunner = fn;
       if (!found.nativeKeys && fn.length === 2 && N.flickVelX && s.includes('(87)') && s.includes(`.${N.flickVelX} =`)) found.nativeKeys = fn;
       if (found.makeRunner && found.nativeKeys) break;
     }
@@ -452,6 +460,13 @@
     return steering ? undefined : original.apply(thisArg, args);
   }
 
+  // Older builds only: mark the QB when the game (or the mod) makes him a runner.
+  function onMakeRunner(ball, original, args, thisArg) {
+    const result = original.apply(thisArg, args);
+    safely(() => { if (ball[N.state] === STATE_CARRIED) inst(ball, ball[N.holder])[N.qb_rushing] = true; });
+    return result;
+  }
+
   // ===== patching ==================================================================
   // Walk window globals and everything reachable from them (breadth-first, bounded) and
   // call onMatch(container, key, path) for every property holding `target`.
@@ -523,6 +538,11 @@
 
     status.hooks.physics = patchFunction('physics', found.physics, onPlayerPhysics);
     status.hooks.draw = patchFunction('draw', found.draw, drawPlayer);
+    if (found.ownRushing) {
+      status.hooks.makeRunner = patchFunction('makeRunner', found.makeRunner, onMakeRunner);
+      const original = found.makeRunner;
+      found.makeRunner = function (ball) { return onMakeRunner(ball, original, arguments, this); };
+    }
     if (found.nativeKeys) status.hooks.nativeKeys = patchFunction('nativeKeys', found.nativeKeys, onNativeKeys);
     status.missing = [];
     status.controllerId = found.controllerNumber;

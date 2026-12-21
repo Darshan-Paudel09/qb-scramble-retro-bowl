@@ -193,6 +193,10 @@ boost on `jforce` while the forward key is held.
 held, and measures it in room coordinates, which move with the camera. Releasing the aim after crossing therefore read as
 a forward swipe and made the QB dive. `pointer` marks that drag as stale and `onNativeKeys` clears its flick.
 
+**Older build (rbmod.tech):** obfuscated with a name table, but without `qb_rushing`. Make-runner is then found as the
+3-parameter global that sets ball state 5 and `position = 2`, and the mod wraps it to set its own marker on the QB.
+The site's own mod menu (opened with `/`) wraps other functions, so both work together.
+
 **Native keys:** while a key steers a scrambling QB behind the line, `onNativeKeys` skips `s_check_human_control` and
 clears `flickVelX/Y`. v1.1.0 did this past the line too, which left the runner without his sidestep. In obfuscated builds the function is
 found as the 2-parameter global that checks key 87 and sets `flickVelX`.
