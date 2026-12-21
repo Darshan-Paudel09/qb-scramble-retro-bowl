@@ -185,8 +185,16 @@ with a `gml` prefix (`gmljforce`), except built-ins such as `hspeed` and `sprite
 
 The controller id can be `YYASSET_REF(0x2B)` instead of a number, and instance ids can be reference objects.
 
-**Native keys:** while a key steers a scrambling QB, `onNativeKeys` skips `s_check_human_control` and clears `flickVelX/Y`.
-Before v1.1.0, pressing a new forward key after crossing the line made the QB dive. In obfuscated builds the function is
+**Past the line (v1.1.1):** the QB is an ordinary runner. The mod no longer sets `jdir`, so the game runs him upfield
+(it resets `jdir` to his facing and `jforce` to 1 every step) and its own keys work. The only addition is the scramble
+boost on `jforce` while the forward key is held.
+
+**Leftover aiming drag:** `s_update_manual_gestures` starts a new swipe as soon as the ball leaves state 2 with the button
+held, and measures it in room coordinates, which move with the camera. Releasing the aim after crossing therefore read as
+a forward swipe and made the QB dive. `pointer` marks that drag as stale and `onNativeKeys` clears its flick.
+
+**Native keys:** while a key steers a scrambling QB behind the line, `onNativeKeys` skips `s_check_human_control` and
+clears `flickVelX/Y`. v1.1.0 did this past the line too, which left the runner without his sidestep. In obfuscated builds the function is
 found as the 2-parameter global that checks key 87 and sets `flickVelX`.
 
 **Ads:** without an adblocker, ad iframes show up as numeric keys on `window` (`window[0]`, ...), and reading almost any

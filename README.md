@@ -20,8 +20,9 @@ If a site moves its game to a new address, add a matching `@match` line at the t
 - **Pocket movement:** WASD or the arrow keys move the QB at any point during an active play.
 - **Passing behind the line:** you can aim and throw while moving, as long as the QB is behind the line of scrimmage.
   Crossing the line turns the QB into a runner, and aiming and throwing turn off.
+- **Normal runner past the line:** the QB runs upfield by himself with the game's own controls, like a running back.
 - **Speed scaling:** movement goes through the game's own player physics, so top speed comes from the QB's speed rating.
-  Key-steered scrambles get a ~10% boost over pocket movement.
+  Scrambles get a ~10% boost over pocket movement while you hold a movement key (past the line, the forward key).
 - **Distance-based stamina:** the QB tires in proportion to the distance run (`hypot(dx, dy)` per tick), faster with a
   low stamina rating, and never below the game's own minimum speed.
 - **Stride animation:** the run cycle is reused in the pocket, and its speed follows the QB's current speed (about 9–16 fps).
@@ -48,7 +49,8 @@ If a site moves its game to a new address, add a matching `@match` line at the t
 ## Controls
 | Input | Action |
 |---|---|
-| WASD / arrow keys | Move the QB during the play (pocket or scramble) |
+| WASD / arrow keys, behind the line | Move the QB |
+| WASD / arrow keys, past the line | The game's runner moves: up/down sidestep, back stutter-step, forward dive |
 | Mouse/touch drag | Aim and throw, as normal |
 
 ## Diagnostics
@@ -73,8 +75,9 @@ The `CONFIG` object at the top of the script:
 - Most sites run the game in an iframe on another address. Tampermonkey runs scripts inside iframes by default, so the
   `@match` lines name the game's own address. `@all-frames true` is kept as requested; Tampermonkey ignores it.
   On those sites, pick the game's frame in the console's context dropdown before typing `__qbScramble`.
-- The game's own keys (W/S sidestep, A/D stutter-step or dive) are held back while you steer a scrambling QB, so he
-  doesn't dive by accident. Running backs and receivers keep them.
+- The game's own runner keys are held back while you steer a scrambling QB behind the line, so he doesn't dive by
+  accident. Once he crosses it they work as they do for running backs. A forward key you're already holding doesn't
+  make him dive; pressing it again does.
 - `@run-at document-idle` usually runs after the game has started. The script handles this by also patching the
   game runtime's own copies of the hooked event functions.
 
