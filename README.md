@@ -1,6 +1,18 @@
 # QB Scramble Retro Bowl
 
-A Tampermonkey userscript that adds keyboard quarterback control to the browser game on **retrobowl.org**.
+A Tampermonkey userscript that adds keyboard quarterback control to Retro Bowl in the browser, with or without an adblocker.
+
+## Supported sites
+| Site | Where the game really runs |
+|---|---|
+| [poki.com](https://poki.com/en/g/retro-bowl) (Retro Bowl and Retro Bowl College) | `*.gdn.poki.com` |
+| [retrobowlfree.io](https://retrobowlfree.io/) | same site |
+| [retrobowl26.com](https://retrobowl26.com/) | `freegamesunblocked76.github.io` |
+| [retrobowl.me](https://retrobowl.me/) (Server 1, 2, 3 and College) | `play.retrobowl.me`, `g.w3technic.com` |
+| [retrobowl.org](https://retrobowl.org/) | same site |
+
+Not supported: retrobowl.me's "Scratch" option (a different game) and "Server 4" (its page was offline when checked).
+If a site moves its game to a new address, add a matching `@match` line at the top of the script.
 
 **Author:** Darshan Paudel
 
@@ -20,7 +32,7 @@ A Tampermonkey userscript that adds keyboard quarterback control to the browser 
 ## Files
 | File | Purpose |
 |---|---|
-| `qb-scramble-retro-bowl.user.js` | The userscript for `https://retrobowl.org/*`. It finds every game hook at runtime, so nothing is tied to one build |
+| `qb-scramble-retro-bowl.user.js` | The userscript for the sites above. It finds every game hook at runtime, so nothing is tied to one build |
 | `game.js` | Earlier local-testing version with hard-coded hooks for one specific build, loaded by `index.html` |
 | `NOTES.md` | Technical notes: state machine, physics, animation timing, and how each hook is found |
 | `index.html` | Local test page (loads the game plus `game.js`) |
@@ -29,7 +41,7 @@ A Tampermonkey userscript that adds keyboard quarterback control to the browser 
 1. Install the [Tampermonkey](https://www.tampermonkey.net/) browser extension.
 2. Open the Tampermonkey dashboard, choose **Create a new script**, paste the contents of
    `qb-scramble-retro-bowl.user.js` and save.
-3. Open `https://retrobowl.org/` and press F12 to open the console. You should see:
+3. Open a supported site, start the game, and press F12 to open the console. You should see:
    `[qb-scramble] installed: controller 98; patched {physics: [...], draw: [...]}`
 4. Start a match. When your QB has the ball, the console shows `QB has the ball; keyboard control active` (with `CONFIG.debug` on).
 
@@ -58,8 +70,11 @@ The `CONFIG` object at the top of the script:
 - `animation.fpsPerSpeed` / `maxFps`: stride rate in speed mode.
 
 ## Notes
-- The game runs directly in the page on retrobowl.org, with no iframe. `@all-frames true` is kept as requested; Tampermonkey
-  ignores that key and runs in frames by default anyway. Frames without a game canvas exit silently.
+- Most sites run the game in an iframe on another address. Tampermonkey runs scripts inside iframes by default, so the
+  `@match` lines name the game's own address. `@all-frames true` is kept as requested; Tampermonkey ignores it.
+  On those sites, pick the game's frame in the console's context dropdown before typing `__qbScramble`.
+- The game's own keys (W/S sidestep, A/D stutter-step or dive) are held back while you steer a scrambling QB, so he
+  doesn't dive by accident. Running backs and receivers keep them.
 - `@run-at document-idle` usually runs after the game has started. The script handles this by also patching the
   game runtime's own copies of the hooked event functions.
 

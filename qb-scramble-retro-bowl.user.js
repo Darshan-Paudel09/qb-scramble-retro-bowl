@@ -1,10 +1,15 @@
 // ==UserScript==
 // @name         QB Scramble Retro Bowl
 // @namespace    https://github.com/Darshan-Paudel09/qb-scramble-retro-bowl
-// @version      1.0.1
-// @description  Single-site QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation test script for retrobowl.org.
+// @version      1.1.0
+// @description  QB movement, behind-the-LOS passing, speed scaling, distance stamina, and speed-based stride animation for Retro Bowl on the web.
 // @author       Darshan Paudel
 // @match        https://retrobowl.org/*
+// @match        https://*.gdn.poki.com/*
+// @match        https://retrobowlfree.io/game/*
+// @match        https://*.retrobowl.me/g/*
+// @match        https://g.w3technic.com/games/*
+// @match        https://freegamesunblocked76.github.io/retro-bowl/*
 // @run-at       document-idle
 // @all-frames   true
 // @grant        none
@@ -12,9 +17,13 @@
 
 // QB Scramble by Darshan Paudel. See NOTES.md for how each hook is found.
 //
-// Build-agnostic: nothing in the game bundle is hard-coded. Field names come from the game's own
-// readable-name table; event functions, the instance lookup, the controller id and the run sprite
-// are discovered at runtime. If anything can't be found, the script logs why and leaves the game alone.
+// Works on two kinds of game build:
+//  - obfuscated (retrobowl.org, retrobowl26.com): field names come from the game's readable-name table.
+//  - readable (Poki, retrobowlfree.io, retrobowl.me): fields are the real names with a "gml" prefix.
+// Event functions, the instance lookup, the controller id and the run sprite are discovered at runtime.
+// If anything can't be found, the script logs why and leaves the game alone.
+//
+// Most sites run the game in an iframe on another host, so the @match lines name the game's own page.
 //
 // Modules (top to bottom): config, logging, discovery, game state, movement, animation, wiring, patching, boot.
 (function () {
@@ -57,6 +66,9 @@
     'sprite_index', 'image_index', 'image_xscale',     // rendering
     'x_scrim', 'drivedir',                             // controller
   ];
+
+  // Used only to hold back the game's own keyboard moves (see onNativeKeys); fine if absent.
+  const OPTIONAL_NAMES = ['flickVelX', 'flickVelY'];
 
   // ===== logging ===================================================================
   const TAG = '[qb-scramble]';
@@ -107,17 +119,68 @@
     return null;
   }
 
+  // Instance lookup + controller id, e.g. lookup(self, other, 98).x_scrim or, in some readable
+  // builds, lookup(self, other, YYASSET_REF(0x2B)).gmldrivedir
+  function findController(phys, N) {
+    const m = new RegExp(`(\\w+)\\(\\s*\\w+,\\s*\\w+,\\s*(?:(\\w+)\\(\\s*)?(0x[\\da-fA-F]+|\\d+)\\s*\\)?\\s*\\)\\.(?:${N.x_scrim}|${N.drivedir})\\b`).exec(phys);
+    if (!m || typeof read(window, m[1]) !== 'function') return null;
+    if (m[2] && typeof read(window, m[2]) !== 'function') return null;
+    const id = Number(m[3]);
+    return {
+      lookup: (...args) => window[m[1]](...args),        // by name: the runtime can swap this function
+      controllerId: m[2] ? window[m[2]](id) : id,        // may be a reference object
+      controllerNumber: id,
+    };
+  }
+
+  // ----- readable builds: functions are globals called gml_Object_... / gml_Script_...
+  const BUILT_IN = new Set(['hspeed', 'vspeed', 'sprite_index', 'image_index', 'image_xscale']);
+
+  function discoverReadable(found) {
+    const N = {};
+    for (const n of [...NAMES, ...OPTIONAL_NAMES]) N[n] = BUILT_IN.has(n) ? n : `gml${n}`;
+    found.N = N;
+    found.gml = read(window, 'global');
+    if (!isPlainData(found.gml)) return { missing: ['GML global object'] };
+
+    // The physics is the player's end-step event, or a script that the controller calls per player.
+    found.physics = ['gml_Object_obj_player_Step_2', 'gml_Script_s_obj_player_step2']
+      .map((name) => read(window, name))
+      .find((fn) => {
+        const s = typeof fn === 'function' ? source(fn) : '';
+        return s.includes(`.${N.jforce}`) && s.includes(`.${N.my_accel}`) && /\D0?\.94\b/.test(s);
+      });
+    if (!found.physics) return { missing: ['player physics function'] };
+    found.draw = read(window, 'gml_Object_obj_player_Draw_0');
+    if (typeof found.draw !== 'function') return { missing: ['player draw event'] };
+    found.makeRunner = read(window, 'gml_Script_s_qb_run');
+    if (typeof found.makeRunner !== 'function') return { missing: ['make-runner function'] };
+
+    const controller = findController(source(found.physics), N);
+    if (!controller) return { missing: ['instance lookup / controller id'] };
+    Object.assign(found, controller);
+
+    // Optional: the game's own keyboard moves (juke, dive).
+    const keys = read(window, 'gml_Script_s_check_human_control');
+    if (typeof keys === 'function') found.nativeKeys = keys;
+    return { found };
+  }
+
   function discover() {
     const found = {};
     found.canvas = findCanvas();
     if (!found.canvas) return { missing: ['game canvas'] };
 
     const map = findNameMap();
-    if (!map) return { missing: ['readable-name table'] };
+    if (!map) {
+      return typeof read(window, 'gml_Script_s_qb_run') === 'function'
+        ? discoverReadable(found)
+        : { missing: ['readable-name table'] };
+    }
     const N = {};
     const missing = NAMES.filter((n) => typeof map[n] !== 'string');
     if (missing.length) return { missing: missing.map((n) => `name "${n}"`) };
-    for (const n of NAMES) N[n] = map[n];
+    for (const n of [...NAMES, ...OPTIONAL_NAMES]) N[n] = map[n];
     found.N = N;
 
     found.gml = read(window, 'global');
@@ -126,32 +189,34 @@
     const entry = findPlayerEntry();
     if (!entry) return { missing: ['obj_player object table entry'] };
     const events = Object.keys(entry).filter((k) => typeof entry[k] === 'function');
-    found.physicsKey = events.find((k) => {
+    const physicsKey = events.find((k) => {
       const s = source(entry[k]);
       return s.includes(`.${N.jforce}`) && s.includes('0.94') && s.includes(`.${N.hspeed}`);
     });
     // Draw event: calls draw(self, self.sprite_index, self.image_index, ...).
     // Whitespace-tolerant: some builds split the arguments across lines.
     const drawCall = new RegExp(`\\w+\\(\\s*\\w+,\\s*\\w+\\.${N.sprite_index},\\s*\\w+\\.${N.image_index},`);
-    found.drawKey = events.find((k) => k !== found.physicsKey && drawCall.test(source(entry[k])));
-    if (!found.physicsKey) return { missing: ['player physics event'] };
-    if (!found.drawKey) return { missing: ['player draw event'] };
-    found.entry = entry;
+    const drawKey = events.find((k) => k !== physicsKey && drawCall.test(source(entry[k])));
+    if (!physicsKey) return { missing: ['player physics event'] };
+    if (!drawKey) return { missing: ['player draw event'] };
+    found.physics = entry[physicsKey];
+    found.draw = entry[drawKey];
 
-    // Instance lookup + controller id, e.g. lookup(self, other, 98).x_scrim
-    const phys = source(entry[found.physicsKey]);
-    const m = new RegExp(`(\\w+)\\(\\s*\\w+,\\s*\\w+,\\s*(\\d+)\\s*\\)\\.(?:${N.x_scrim}|${N.drivedir})\\b`).exec(phys);
-    if (!m || typeof read(window, m[1]) !== 'function') return { missing: ['instance lookup / controller id'] };
-    found.lookup = window[m[1]];
-    found.controllerId = Number(m[2]);
+    const phys = source(found.physics);
+    const controller = findController(phys, N);
+    if (!controller) return { missing: ['instance lookup / controller id'] };
+    Object.assign(found, controller);
 
     // Make-runner: sets qb_rushing = true and position = 2 on the ball carrier.
+    // Native keys (optional): turns a W key press (87) into a flick, i.e. juke or dive.
     for (const key of globalKeys()) {
       if (!/^_\w+$/.test(key)) continue;
       const fn = read(window, key);
-      if (typeof fn !== 'function' || fn.length !== 3) continue;
+      if (typeof fn !== 'function' || (fn.length !== 2 && fn.length !== 3)) continue;
       const s = source(fn);
-      if (s.includes(`.${N.qb_rushing} = true`) && s.includes(`.${N.position} = 2`)) { found.makeRunner = fn; break; }
+      if (!found.makeRunner && fn.length === 3 && s.includes(`.${N.qb_rushing} = true`) && s.includes(`.${N.position} = 2`)) found.makeRunner = fn;
+      if (!found.nativeKeys && fn.length === 2 && N.flickVelX && s.includes('(87)') && s.includes(`.${N.flickVelX} =`)) found.nativeKeys = fn;
+      if (found.makeRunner && found.nativeKeys) break;
     }
     if (!found.makeRunner) return { missing: ['make-runner function'] };
 
@@ -170,7 +235,12 @@
     return id > 0 || (id && typeof id === 'object') ? inst(self, id) : null;
   };
   const isActive = (ball) => ball && (ball[N.state] === STATE_AIMING || ball[N.state] === STATE_CARRIED);
-  const holds = (ball, player) => ball && ball[N.holder] > 0 && ball[N.holder] === player.id;
+  // The holder is an instance id: a number, or a reference object in newer runtimes.
+  const holds = (ball, player) => {
+    const holder = ball && ball[N.holder];
+    if (holder && typeof holder === 'object') return inst(player, holder) === player;
+    return holder > 0 && holder === player.id;
+  };
 
   function isPastLine(qb) {
     const ctl = inst(qb, H.controllerId);
@@ -342,6 +412,17 @@
     return r;
   }
 
+  // The game has its own keys for the ball carrier: W/S sidestep, A/D stutter-step or dive.
+  // They'd fire on the same key presses that steer the QB, so skip them while a key steers a
+  // scrambling QB. Every other ball carrier keeps them.
+  function onNativeKeys(self, original, args, thisArg) {
+    const steering = safely(() => self[N.qb_rushing] && inputDirection() !== null && holds(ballOf(self), self), false);
+    if (!steering) return original.apply(thisArg, args);
+    H.gml[N.flickVelX] = 0;                                  // drop swipes too, or they'd fire on key release
+    H.gml[N.flickVelY] = 0;
+    return undefined;
+  }
+
   // ===== patching ==================================================================
   // Walk window globals and everything reachable from them (breadth-first, bounded) and
   // call onMatch(container, key, path) for every property holding `target`.
@@ -379,8 +460,7 @@
   }
 
   const originals = {};
-  function patchEvent(name, key, handler) {
-    const original = H.entry[key];
+  function patchFunction(name, original, handler) {
     originals[name] = original;
     let calls = 0;
     const wrapper = function (self) {
@@ -410,11 +490,13 @@
     window.addEventListener('keyup', setKey(false), true);
     window.addEventListener('blur', () => { for (const k in held) held[k] = false; });
 
-    status.hooks.physics = patchEvent('physics', found.physicsKey, onPlayerPhysics);
-    status.hooks.draw = patchEvent('draw', found.drawKey, drawPlayer);
-    status.controllerId = found.controllerId;
+    status.hooks.physics = patchFunction('physics', found.physics, onPlayerPhysics);
+    status.hooks.draw = patchFunction('draw', found.draw, drawPlayer);
+    if (found.nativeKeys) status.hooks.nativeKeys = patchFunction('nativeKeys', found.nativeKeys, onNativeKeys);
+    status.missing = [];
+    status.controllerId = found.controllerNumber;
     status.state = status.hooks.physics.length && status.hooks.draw.length ? 'installed' : 'partial';
-    log(`${status.state}: controller ${found.controllerId}; patched`, status.hooks);
+    log(`${status.state}: controller ${status.controllerId}; patched`, status.hooks);
     if (status.state !== 'installed') warn('some hooks could not be patched; QB control may not work');
   }
 

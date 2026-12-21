@@ -1,9 +1,9 @@
 # QB control mod: technical notes
 
-**Author:** Darshan Paudel. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.0.1).
+**Author:** Darshan Paudel. Released as the userscript `qb-scramble-retro-bowl.user.js` (v1.1.0).
 
 ## Files
-- `qb-scramble-retro-bowl.user.js` is the Tampermonkey userscript for `https://retrobowl.org/*`. It's build-agnostic: every hook
+- `qb-scramble-retro-bowl.user.js` is the Tampermonkey userscript for the sites listed in `README.md`. It's build-agnostic: every hook
   is discovered at runtime (see **Runtime discovery** below), because the site's build uses different obfuscated names and
   object ids from the local copy. It no longer mirrors `game.js`.
 - `game.js` is the earlier local-testing version, with names hard-coded for the local build only.
@@ -43,7 +43,9 @@ Scrambling: `_it1(ball, other, force)` turns the QB into a runner. It sets ball 
 `holder._cx1 = true` (`qb_rushing`) and `holder._4r = 2`.
 
 ## 2. Input
-- Keyboard: the game only reads Ctrl (17) and Shift (16), through `_Pi2` (`keyboard_check`).
+- Keyboard: Ctrl (17) and Shift (16) are read through `_Pi2` (`keyboard_check`). `_yA1` (`s_check_human_control`) also reads
+  presses of WASD and the arrows for whoever carries the ball, and turns them into flicks: up/down sidesteps, back
+  stutter-steps, forward dives.
   It has no WASD or arrow movement. Raw key state lives in the runtime array `_CC5`.
 - Mouse/touch: inside `_rs1`, state 2 tracks the drag start (`ball._Gs1/_Hs1`). From the current
   pointer it derives power (`_Us1`) and angle (`_8t1`). On release, `_pt1` throws.
@@ -171,6 +173,21 @@ looks everything up at runtime, with every step wrapped in `try/catch`:
 | Run sprite | Learned from the first ball carrier seen in run anim 2. Until then, the pocket keeps the stance sprite |
 
 The QB check compares `ball.holder === player.id` (GML's built-in `id`), so no instance lookup is needed per player.
+
+**Readable builds:** Poki, retrobowlfree.io and retrobowl.me ship a build without the name table. Fields are the real names
+with a `gml` prefix (`gmljforce`), except built-ins such as `hspeed` and `sprite_index`, and functions are globals:
+| What | Function |
+|---|---|
+| Physics | `gml_Object_obj_player_Step_2` (retrobowlfree.io), or `gml_Script_s_obj_player_step2` called by the controller, where `Step_2` is empty (Poki, retrobowl.me) |
+| Draw | `gml_Object_obj_player_Draw_0` |
+| Make-runner | `gml_Script_s_qb_run` |
+| Native keys | `gml_Script_s_check_human_control` |
+
+The controller id can be `YYASSET_REF(0x2B)` instead of a number, and instance ids can be reference objects.
+
+**Native keys:** while a key steers a scrambling QB, `onNativeKeys` skips `s_check_human_control` and clears `flickVelX/Y`.
+Before v1.1.0, pressing a new forward key after crossing the line made the QB dive. In obfuscated builds the function is
+found as the 2-parameter global that checks key 87 and sets `flickVelX`.
 
 **Ads:** without an adblocker, ad iframes show up as numeric keys on `window` (`window[0]`, ...), and reading almost any
 property of a cross-origin one throws a `SecurityError`. `isPlainData` therefore rejects every window object. Before v1.0.1
