@@ -35,6 +35,7 @@ If a site moves its game to a new address, add a matching `@match` line at the t
 | File | Purpose |
 |---|---|
 | `qb-scramble-retro-bowl.user.js` | The userscript for the sites above. It finds every game hook at runtime, so nothing is tied to one build |
+| `pocket-blocking.user.js` | Separate userscript for retrobowl.org: realistic pass protection (see below) |
 | `game.js` | Earlier local-testing version with hard-coded hooks for one specific build, loaded by `index.html` |
 | `NOTES.md` | Technical notes: state machine, physics, animation timing, and how each hook is found |
 | `index.html` | Local test page (loads the game plus `game.js`) |
@@ -46,6 +47,15 @@ If a site moves its game to a new address, add a matching `@match` line at the t
 3. Open a supported site, start the game, and press F12 to open the console. You should see:
    `[qb-scramble] installed: controller 98; patched {physics: [...], draw: [...]}`
 4. Start a match. When your QB has the ball, the console shows `QB has the ball; keyboard control active` (with `CONFIG.debug` on).
+
+## Pocket blocking
+`pocket-blocking.user.js` is a second script for [retrobowl.org](https://retrobowl.org/) that works with or without the QB mod.
+Install it the same way. On passing plays:
+- Edge rushers run a wide arc instead of straight at the QB.
+- Tackles and blocking tight ends ride them upfield, past the pocket, and can't be knocked down for the first 3.5 seconds.
+- The center and guards hold their ground, so the QB has room to step up.
+
+Blitzing linebackers can still get through. The pocket's size and timing are set by the numbers at the top of the script.
 
 ## Controls
 | Input | Action |
